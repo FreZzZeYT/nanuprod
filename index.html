@@ -72,12 +72,26 @@ let last='',stack=[];
 function save(){const cur=JSON.stringify(S);if(cur!==last){stack.push(last);if(stack.length>30)stack.shift();last=cur}
  try{localStorage.setItem(KEY,cur)}catch(e){alert('Nu s-a putut salva: spațiu insuficient sau stocare indisponibilă')}}
 function undo(){if(!stack.length)return;last=stack.pop();S=JSON.parse(last);try{localStorage.setItem(KEY,last)}catch(e){}route()}
+function lg(o){S.log=S.log||[];S.log.unshift(Object.assign({t:Date.now()},o));if(S.log.length>500)S.log.length=500}
+function histModal(){
+ const L=(S.log||[]).filter(e=>!sec||e.sid===sec.id);
+ const fmt=t=>new Date(t).toLocaleString('ro-RO',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'});
+ const T={ai:'Produs adăugat',di:'Produs șters',rn:'Produs redenumit',as:'Secțiune adăugată',rs:'Secțiune redenumită',ds:'Secțiune ștearsă'};
+ const row=e=>{let m;
+  if(e.k==='q'){const p=e.d>0,c=p?'#16a34a':'#dc2626';m=`<b style="color:${c};font-size:18px">${p?'+':'−'}${Math.abs(e.d)}</b> ${esc(e.n)}<br><small>${e.a} → ${e.b}</small>`}
+  else m=`${T[e.k]}: <b>${esc(e.n)}</b>${e.b?' → <b>'+esc(e.b)+'</b>':''}`;
+  return `<div style="padding:10px 0;border-bottom:1px solid var(--bd)"><div>${m}</div><small style="color:var(--mut)">${fmt(e.t)}${!sec&&e.s?' · '+esc(e.s):''}</small></div>`};
+ modal(`<h3>🕘 Istoric modificări${sec?' · '+esc(sec.name):''}</h3>${L.length?L.map(row).join(''):'<div class="empty">Nu există modificări încă.</div>'}<div class="row">${L.length?'<button class="del" id="hClr">Golește</button>':''}<button class="ok" id="hCl">Închide</button></div>`,close=>{
+  $('hCl').onclick=close;
+  if(L.length)$('hClr').onclick=()=>{if(confirm('Ștergeți istoricul?')){S.log=(S.log||[]).filter(e=>sec?e.sid!==sec.id:false);close();save();render()}};
+ });
+}
 function askQty(it,nq){
  const d=nq-it.qty;if(!d)return;
  const plus=d>0,col=plus?'#16a34a':'#dc2626';
  modal(`<h3>Confirmați modificarea</h3><div style="text-align:center;padding:8px 0"><div style="color:var(--mut)">${esc(it.name)}</div><div style="font-size:44px;font-weight:800;color:${col};line-height:1.2">${plus?'+':'−'}${Math.abs(d)}</div><div style="font-size:18px">Era <b>${it.qty}</b> → devine <b style="color:${col}">${nq}</b></div></div><div class="row"><button id="mCan">Anulare</button><button class="ok" id="mOk" style="background:${col};border-color:${col}">${plus?'Adaugă':'Scade'}</button></div>`,close=>{
   $('mCan').onclick=close;
-  $('mOk').onclick=()=>{it.qty=nq;close();save();render()};
+  $('mOk').onclick=()=>{lg({k:'q',s:sec.name,sid:sec.id,n:it.name,d:d,a:it.qty,b:nq});it.qty=nq;close();save();render()};
  });
 }
 const uid=()=>Date.now()+Math.floor(Math.random()*1000);
@@ -89,12 +103,12 @@ function route(){const m=/^s-(\d+)$/.exec(location.hash.slice(1));sec=m?S.sectio
 window.addEventListener('hashchange',route);
 function render(){
  if(!sec){
-  $('hd').innerHTML=`<span class="t">📦 Secțiuni</span><button class="ud" id="undo" ${stack.length?'':'disabled'}>↶ Anulează</button>`;
+  $('hd').innerHTML=`<span class="t">📦 Secțiuni</span><button id="hist" style="font-size:20px">🕘</button><button class="ud" id="undo" ${stack.length?'':'disabled'}>↶ Anulează</button>`;
   $('sub').textContent=S.sections.length?'':'';
   $('add').textContent='+ Adaugă secțiune';
   $('main').innerHTML=S.sections.length?'<div class="grid">'+S.sections.map(s=>{const out=s.items.filter(i=>i.qty<=0).length;return `<button class="sc" data-id="${s.id}"><div class="ph" ${s.photo?`style="background-image:url(${s.photo})"`:''}>${s.photo?'':'📁'}</div><div class="in"><b>${esc(s.name)}</b><small>Produse: ${s.items.length}</small>${out?`<br><small class="out">Epuizat: ${out}</small>`:''}</div></button>`}).join('')+'</div>':'<div class="empty">Nu există secțiuni încă.<br>Apăsați „Adaugă secțiune”.</div>';
  }else{
-  $('hd').innerHTML=`<button id="back">←</button><span class="t">${esc(sec.name)}</span><button class="ud" id="undo" ${stack.length?'':'disabled'}>↶ Anulează</button><button id="secEdit">✎</button>`;
+  $('hd').innerHTML=`<button id="back">←</button><span class="t">${esc(sec.name)}</span><button id="hist" style="font-size:20px">🕘</button><button class="ud" id="undo" ${stack.length?'':'disabled'}>↶ Anulează</button><button id="secEdit">✎</button>`;
   const out=sec.items.filter(i=>i.qty<=0).length;
   $('sub').textContent=sec.items.length?`Produse: ${sec.items.length}${out?' · epuizat: '+out:''}`:'';
   $('add').textContent='+ Adaugă produs';
@@ -119,18 +133,19 @@ function sectionModal(s){
   $('rm').onclick=()=>{photo='';pv()};
   $('mCan').onclick=close;
   $('mOk').onclick=()=>{const v=$('f0').value.trim();if(!v)return;
-   if(s){s.name=v;s.photo=photo}else S.sections.push({id:uid(),name:v,photo,items:[]});
+   if(s){if(v!==s.name)lg({k:'rs',sid:s.id,n:s.name,b:v});s.name=v;s.photo=photo}else{const ns={id:uid(),name:v,photo,items:[]};lg({k:'as',sid:ns.id,n:v});S.sections.push(ns)}
    close();save();render()};
-  if(s)$('mDel').onclick=()=>{if(confirm('Ștergeți secțiunea împreună cu toate produsele?')){S.sections=S.sections.filter(x=>x!==s);close();save();location.hash='';sec=null;render()}};
+  if(s)$('mDel').onclick=()=>{if(confirm('Ștergeți secțiunea împreună cu toate produsele?')){lg({k:'ds',sid:s.id,n:s.name});S.sections=S.sections.filter(x=>x!==s);close();save();location.hash='';sec=null;render()}};
   setTimeout(()=>$('f0').focus(),50)});
 }
 $('add').onclick=()=>{
  if(!sec)sectionModal(null);
- else textModal('Produs nou','Denumire','',v=>{sec.items.push({id:uid(),name:v,qty:0})});
+ else textModal('Produs nou','Denumire','',v=>{lg({k:'ai',s:sec.name,sid:sec.id,n:v});sec.items.push({id:uid(),name:v,qty:0})});
 };
 $('hd').onclick=e=>{const b=e.target.closest('button');if(!b)return;
  if(b.id==='back'){location.hash='';}
  if(b.id==='undo')undo();
+ if(b.id==='hist')histModal();
  if(b.id==='secEdit')sectionModal(sec)};
 $('main').onclick=e=>{
  if(!sec){const c=e.target.closest('.sc');if(c)location.hash='s-'+c.dataset.id;return}
@@ -139,7 +154,7 @@ $('main').onclick=e=>{
  const b=e.target.closest('button');if(!b)return;
  if(b.dataset.a==='add'||b.dataset.a==='sub'){const n=num(card.querySelector('.q').value,0);if(n)askQty(it,Math.max(0,it.qty+(b.dataset.a==='add'?n:-n)))}
  else if(b.dataset.d){askQty(it,Math.max(0,it.qty+parseInt(b.dataset.d,10)))}
- else if(b.dataset.a==='e')textModal('Produs','Denumire',it.name,v=>{it.name=v},()=>{sec.items=sec.items.filter(x=>x!==it)});
+ else if(b.dataset.a==='e')textModal('Produs','Denumire',it.name,v=>{if(v!==it.name)lg({k:'rn',s:sec.name,sid:sec.id,n:it.name,b:v});it.name=v},()=>{lg({k:'di',s:sec.name,sid:sec.id,n:it.name});sec.items=sec.items.filter(x=>x!==it)});
 };
 $('main').addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.classList.contains('q')){const g=e.target.closest('.item').querySelector('[data-a=add]');if(g)g.click()}});
 load();last=JSON.stringify(S);route();
